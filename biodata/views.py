@@ -237,31 +237,53 @@ def serial_search(request):
                             if isinstance(val, str):
                                 return val.strip()
                             return val
-                        df[dob_column] = df[dob_column].apply(strip_whitespace)
+                        # AFTER - replace with this
+                        is_already_datetime = pd.api.types.is_datetime64_any_dtype(df[dob_column])
+                        logger.info(f"DOB column dtype: {df[dob_column].dtype}, is_datetime: {is_already_datetime}")
 
-                        # Apply robust parsing to each cell in the DOB column
-                        df[dob_column] = df[dob_column].apply(parse_excel_dob)
+                        if not is_already_datetime:
+                            df[dob_column] = df[dob_column].apply(strip_whitespace)
+                            df[dob_column] = df[dob_column].apply(parse_excel_dob)
+                        else:
+                            logger.info("DOB column is already datetime, skipping re-parse")
                         
                         # Parse input DOB to datetime (handle both string and date object inputs)
+                        # AFTER - tries multiple formats
                         dob_dt = None
                         if isinstance(dob_input, str):
-                            # Form field returned string (from TextInput)
-                            dob_dt = pd.to_datetime(dob_input, format='%d-%m-%Y', errors='coerce')
+                            # Try dd-mm-yyyy first, then other formats
+                            for fmt in ('%d-%m-%Y', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y'):
+                                try:
+                                    dob_dt = pd.to_datetime(dob_input, format=fmt, errors='coerce')
+                                    if not pd.isnull(dob_dt):
+                                        logger.info(f"Parsed input DOB '{dob_input}' using format '{fmt}'")
+                                        break
+                                except Exception:
+                                    continue
                         elif hasattr(dob_input, 'strftime'):
-                            # Handle datetime.date or datetime.datetime objects (if form returns date object)
                             dob_dt = pd.to_datetime(dob_input)
-                        
-                        if pd.isnull(dob_dt) or dob_dt is None:
-                            logger.error(f"Input DOB '{dob_input}' (type: {type(dob_input).__name__}) could not be parsed as date.")
+
+                        if dob_dt is None or pd.isnull(dob_dt):
+                            logger.error(f"Input DOB '{dob_input}' could not be parsed. Check format is dd-mm-yyyy.")
+                            results.append({'message': f"Invalid date format entered: '{dob_input}'. Please use dd-mm-yyyy format."})
                             continue
                         dob_str = dob_dt.strftime('%d-%m-%Y')
+                        logger.info(f"Final dob_str for matching: '{dob_str}'")
 
                         # Format Excel DOB column for string comparison
-                        df['dob_str'] = df[dob_column].dt.strftime('%d-%m-%Y')
-
+                        try:
+                            df['dob_str'] = pd.to_datetime(df[dob_column], errors='coerce').dt.strftime('%d-%m-%Y')
+                            logger.info(f"Sample dob_str values after formatting: {df['dob_str'].head(5).tolist()}")
+                        except Exception as e:
+                            logger.error(f"Failed to format DOB column to string: {e}")
+                            continue
                     # --- MATCHING ---
                     mask = df['dob_str'] == dob_str
-                    matched_rows = df.loc[mask]
+                    logger.info(f"Input dob_str: '{dob_str}'")
+                    logger.info(f"Excel dob_str samples: {df['dob_str'].dropna().head(10).tolist()}")
+                    logger.info(f"Exact match count: {mask.sum()}")
+                    # AFTER
+                    matched_rows = df.loc[mask].copy()  # ← add .copy()
                     logger.info(f"✓ Parsed DOB input: '{dob_str}' from type '{type(dob_input).__name__}'")
                     logger.info(f"✓ DOB column '{dob_column}' sample values: {df['dob_str'].head(5).tolist()}")
                     logger.info(f"✓ Unique DOB values in column: {df['dob_str'].nunique()}")
@@ -273,24 +295,28 @@ def serial_search(request):
                     if not matched_rows.empty:
                         # Vectorized processing for photo columns
                         photo_cols = [col for col in matched_rows.columns if col.strip().lower() == 'photo']
-                        for photo_col in photo_cols:
-                            photo_indices = matched_rows.index + 2  # Excel rows start at 2
-                            col_idx = matched_rows.columns.get_loc(photo_col) + 1
-
-                            # Get sheet name from the workbook to match models.py key format
+                        try:
                             wb_temp = openpyxl.load_workbook(file_path, data_only=True)
-                            sheet_name = wb_temp.worksheets[0].title  # first sheet
+                            sheet_name = wb_temp.worksheets[0].title
                             wb_temp.close()
+                            logger.info(f"Sheet name for image lookup: '{sheet_name}'")
+                        except Exception as e:
+                            logger.error(f"Could not get sheet name: {e}")
+                            sheet_name = None
 
+                        for photo_col in photo_cols:
+                            photo_indices = matched_rows.index + 2
+                            col_idx = matched_rows.columns.get_loc(photo_col) + 1
                             for idx, excel_row in enumerate(photo_indices):
-                                lookup_key = (sheet_name, excel_row, col_idx)  # ← now 3-tuple matches models.py
-                                img_url = image_map.get(lookup_key)
+                                lookup_key_3 = (sheet_name, excel_row, col_idx)
+                                lookup_key_2 = (excel_row, col_idx)
+                                img_url = image_map.get(lookup_key_3) or image_map.get(lookup_key_2)
                                 if img_url:
                                     matched_rows.at[matched_rows.index[idx], photo_col] = img_url
-                                    logger.info(f"✓ Image found for key {lookup_key}: {img_url}")
+                                    logger.info(f"✓ Image found for key {lookup_key_3}: {img_url}")
                                 else:
-                                    logger.warning(f"✗ No image for key: {lookup_key}")
-                                    logger.warning(f"  Available keys in image_map: {list(image_map.keys())[:5]}")
+                                    logger.warning(f"✗ No image found. Tried: {lookup_key_3} and {lookup_key_2}")
+                                    logger.warning(f"  Available image_map keys: {list(image_map.keys())[:5]}")
 
                         # Mask numbers in parent names vectorized
                         def mask_number_in_str(s):
