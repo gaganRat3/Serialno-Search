@@ -32,7 +32,9 @@ DEBUG = True
 
 # Remove CSRF_TRUSTED_ORIGINS if not using ngrok or multiple domains
 CSRF_TRUSTED_ORIGINS = [
- 'https://4a4e59880dcb.ngrok-free.app '
+ 'https://4a4e59880dcb.ngrok-free.app ',
+ 'https://serialno-search.bhudevstore.com/'
+ 
 ]
 
 # Application definition
@@ -202,7 +204,7 @@ DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 PUBLIC_BASE_URL = 'https://4a4e59880dcb.ngrok-free.app '
 
 # ALLOWED_HOSTS setup for current domain
-ALLOWED_HOSTS = ['Shivani19.pythonanywhere.com','127.0.0.1' ,'localhost', 'bhudevnetwork.pythonanywhere.com','4a4e59880dcb.ngrok-free.app']
+ALLOWED_HOSTS = ['serialno-search.bhudevstore.com','127.0.0.1' ,'localhost', 'bhudevnetwork.pythonanywhere.com','4a4e59880dcb.ngrok-free.app']
 
 #import cloudinary
 

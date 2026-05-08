@@ -187,7 +187,10 @@ class ExcelFile(models.Model):
                     try:
                         anchor = image.anchor._from
                         img_uuid = str(uuid.uuid4())
-                        img_ext = os.path.splitext(getattr(image, 'path', '.png'))[1]
+                        # Always use the correct extension from the image or default to .png
+                        img_ext = os.path.splitext(getattr(image, 'path', ''))[1]
+                        if not img_ext:
+                            img_ext = '.png'  # fallback if extension missing
                         img_name = f"excel_images/{img_uuid}{img_ext}"
                         img_path = os.path.join(settings.MEDIA_ROOT, img_name)
                         if not os.path.exists(os.path.dirname(img_path)):

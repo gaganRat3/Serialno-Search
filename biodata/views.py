@@ -307,10 +307,13 @@ def serial_search(request):
                         for photo_col in photo_cols:
                             photo_indices = matched_rows.index + 2
                             col_idx = matched_rows.columns.get_loc(photo_col) + 1
+                            logger.debug(f"[IMAGE DEBUG] Sheet: {sheet_name}, Photo col: {photo_col}, Indices: {photo_indices.tolist()}, Col idx: {col_idx}")
+                            logger.debug(f"[IMAGE DEBUG] First 5 image_map keys: {list(image_map.keys())[:5]}")
                             for idx, excel_row in enumerate(photo_indices):
                                 lookup_key_3 = (sheet_name, excel_row, col_idx)
                                 lookup_key_2 = (excel_row, col_idx)
                                 img_url = image_map.get(lookup_key_3) or image_map.get(lookup_key_2)
+                                logger.debug(f"[IMAGE DEBUG] Lookup key 3: {lookup_key_3}, Lookup key 2: {lookup_key_2}, Found: {bool(img_url)}, URL: {img_url}")
                                 if img_url:
                                     matched_rows.at[matched_rows.index[idx], photo_col] = img_url
                                     logger.info(f"✓ Image found for key {lookup_key_3}: {img_url}")
