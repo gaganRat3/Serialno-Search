@@ -14,7 +14,7 @@ from django.utils.html import format_html
 import io
 import zipfile
 import re
-from .models import CandidateBiodata, GalleryImage
+from .models import CandidateBiodata, GalleryImage, ExcelFile
 from ckeditor.widgets import CKEditorWidget
 
 # Removed .mpo mimetype registration to avoid integration of .mpo files
@@ -193,3 +193,7 @@ class GalleryImageAdmin(admin.ModelAdmin):
     def description_display(self, obj):
         return format_html('<div style="font-size:14px;">{}</div>', obj.description)
     description_display.short_description = 'Description'
+
+@admin.register(ExcelFile)
+class ExcelFileAdmin(admin.ModelAdmin):
+    list_display = ['file', 'uploaded_at']

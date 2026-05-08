@@ -1,10 +1,5 @@
 from django import forms
 from .models import CandidateBiodata
-from django.core.exceptions import ValidationError
-from .validators import validate_not_mpo
-from django.core.exceptions import ValidationError
-from .validators import validate_not_mpo
-
 
 class CandidateBiodataForm(forms.ModelForm):
     GENDER_CHOICES = [
@@ -196,16 +191,6 @@ class CandidateBiodataForm(forms.ModelForm):
             'declaration': 'Declaration : હું અહીં ખાત્રી આપુ છું કે, મે ભરેલી, ઉપરોક્ત બધી માહિતી ખરી છે. સાચી છે, અને મે બધી માહિતી ચેક કરી લીધી છે. મારો બાયોડેટા લેટેસ્ટ બુકલેટ મા સમાવેશ કરશો. (I hereby declare that all above info filled by myself is correct & all right and i have checked all info before submission of this Form. Please include my Biodata in latest Biodata Booklet)',
             'declaration_agree': 'Agree (ઉપર મુજબ હું માનું છું અને તેમ કરીશ) - મારો બાયોડેટા બુકલેટ માં ચોક્કસ સમાવેશ કરશોજી',
             'declaration_disagree': 'Disagree (ઉપર મુજબ હું નહિ માનું)  - મારો બાયોડેટા કેન્સલ કરી દેજો',
-        'gender': 'Candidate Gender',
-        'registration_by': 'Who is doing this Registration ? (કોણ રેજીસ્ટ્રેશન કરી રહ્યું છે ? એ વિગત અહીં લખશો)   Example : SELF / Candidate\'s Father (Name) / Candidate\'s Mother (Name) /  Candidate\'s Brother (Name)  , etc',
-        'registrant_mobile': 'જે આ રેજીસ્ટ્રેશન કરી રહ્યું છે , તે અહીં પોતાનો MOBILE નંબર લખશો // Mention here your own Mobile Number (for Reference & Verification Purpose)',
-        'residence_area_category': 'Candidate Current Residence Area Category',
-        'current_country': 'Candidate Current Country',
-        'visa_status': 'Visa or Residence Status Of Candidate',
-        'photograph': 'Upload 1 Candidate Photo (Photo Should be Clear visible front-face, Bright light on Face, No Goggles or Cap , Close-up photo or Passport Size Photo is required)',
-        'mother_mobile': "Mother's Whatsapp Number",
-        'father_mobile': "Father's Whatsapp Number",
-        'whatsapp_number': "Whatsapp Number (For verification)",
-        'kuldevi': 'Any Disability/ Details',
-
         }
+class SerialSearchForm(forms.Form):
+    code = forms.CharField(label='Enter Code', max_length=100, required=True)

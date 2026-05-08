@@ -1,11 +1,25 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import FileResponse, HttpResponseRedirect, HttpResponse
 from django.urls import reverse
-from .forms import CandidateBiodataForm
-from .models import CandidateBiodata
+from .forms import CandidateBiodataForm, SerialSearchForm
+from .models import CandidateBiodata, ExcelFile
 from biodata.views_weasyprint import generate_pdf
+from django.conf import settings
+from django.core.mail import EmailMessage
+import logging
 
-from .forms import CandidateBiodataForm
+# Configure logging to output INFO level logs to console
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+import pandas as pd
+import os
+import openpyxl
+from openpyxl.drawing.image import Image as OpenpyxlImage
+from django.conf import settings
+from django.core.files.storage import default_storage
+from django.core.files.base import ContentFile
+import uuid
+
+logger = logging.getLogger(__name__)
 
 def home_page(request):
     if request.method == 'POST':
@@ -38,12 +52,6 @@ def download_biodata_pdf(request, candidate_id):
         # Handle missing image file gracefully
         return HttpResponse("Error: Some image files are missing. Please contact support.", status=404)
 
-from django.core.mail import EmailMessage
-from django.conf import settings
-import logging
-
-logger = logging.getLogger(__name__)
-
 def confirmation_page(request, candidate_id):
     candidate = get_object_or_404(CandidateBiodata, id=candidate_id)
     whatsapp_group_link = "https://chat.whatsapp.com/BltytlRjrZm1HWYvhley24"
@@ -74,8 +82,6 @@ def confirmation_page(request, candidate_id):
 def confirmation_redirect(request):
     return HttpResponseRedirect(reverse('home_page'))
 
-from .models import CandidateBiodata, GalleryImage
-
 def gallery_page(request):
     # Query all gallery images from the database
     images = GalleryImage.objects.all()
@@ -88,3 +94,266 @@ def contact_us_page(request):
 def about_us_page(request):
     # Render the about us page
     return render(request, 'biodata/about_us.html')
+
+from django.views.decorators.csrf import csrf_exempt
+
+@csrf_exempt
+def serial_search(request):
+    import pandas as pd
+    import uuid
+    import os
+    import openpyxl
+    import pickle
+    import hashlib
+    from django.conf import settings
+    from django.shortcuts import render
+    from .serial_search_forms import SerialSearchForm
+    from .models import ExcelFile
+    import logging
+    import re
+
+    logger = logging.getLogger(__name__)
+    results = []
+    columns_info = None
+
+    # Directory to store cache files
+    cache_dir = os.path.join(settings.MEDIA_ROOT, 'excel_cache')
+    if not os.path.exists(cache_dir):
+        os.makedirs(cache_dir)
+
+    def get_cache_file_paths(file_path):
+        # Use hash of file path and last modified time as cache file name base
+        try:
+            mtime = str(os.path.getmtime(file_path))
+        except Exception:
+            mtime = '0'
+        cache_key = file_path + '_' + mtime
+        file_hash = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+        df_cache_path = os.path.join(cache_dir, f"{file_hash}_df.pkl")
+        img_cache_path = os.path.join(cache_dir, f"{file_hash}_img.pkl")
+        return df_cache_path, img_cache_path
+
+    def load_cache(file_path):
+        df_cache_path, img_cache_path = get_cache_file_paths(file_path)
+        if os.path.exists(df_cache_path) and os.path.exists(img_cache_path):
+            try:
+                with open(df_cache_path, 'rb') as f:
+                    df = pickle.load(f)
+                with open(img_cache_path, 'rb') as f:
+                    image_map = pickle.load(f)
+                logger.info(f"Loaded cache for {file_path}")
+                return df, image_map
+            except Exception as e:
+                logger.warning(f"Failed to load cache for {file_path}: {e}")
+        return None, None
+
+    def save_cache(file_path, df, image_map):
+        df_cache_path, img_cache_path = get_cache_file_paths(file_path)
+        try:
+            with open(df_cache_path, 'wb') as f:
+                pickle.dump(df, f)
+            with open(img_cache_path, 'wb') as f:
+                pickle.dump(image_map, f)
+            logger.info(f"Saved cache for {file_path}")
+        except Exception as e:
+            logger.warning(f"Failed to save cache for {file_path}: {e}")
+
+    def parse_excel_dob(val):
+        import pandas as pd
+        if pd.isnull(val):
+            return pd.NaT
+        if isinstance(val, pd.Timestamp):
+            return val
+        if isinstance(val, float) or isinstance(val, int):
+            try:
+                return pd.to_datetime('1899-12-30') + pd.to_timedelta(val, 'D')
+            except Exception:
+                pass
+        try:
+            return pd.to_datetime(val, format='%d-%m-%Y', errors='coerce')
+        except Exception:
+            pass
+        try:
+            val_str = str(val)
+            if len(val_str) == 8 and val_str.isdigit():
+                return pd.to_datetime(val_str, format='%d%m%Y', errors='coerce')
+        except Exception:
+            pass
+        return pd.NaT
+
+    if request.method == 'POST':
+        form = SerialSearchForm(request.POST)
+        if form.is_valid():
+            if 'dob' in form.cleaned_data:
+                dob_input = form.cleaned_data['dob']
+            else:
+                logger.error("DOB field missing in form.cleaned_data despite form being valid.")
+                dob_input = None
+
+            gender = form.cleaned_data.get('gender', 'Male')
+            excel_files = ExcelFile.objects.all()
+            if gender == 'Female':
+                excel_files = excel_files.filter(file__icontains='Girls')
+            elif gender == 'Male':
+                excel_files = excel_files.filter(file__icontains='Boys')
+
+            for excel_file in excel_files:
+                file_path = excel_file.file.path
+                print("[DEBUG] Reading Excel file from:", file_path)  # ADDED DEBUG
+                try:
+                    # Try loading from persistent cache
+                    df, image_map = load_cache(file_path)
+                    if df is not None and image_map is not None:
+                        logger.info(f"Using cached data for {file_path}")
+                    else:
+                        logger.error(f"Cached data not found for {file_path}. Please re-upload the file to generate cache.")
+                        continue
+
+                    columns = list(df.columns)
+                    columns_info = columns
+                    logger.info(f"Columns in Excel file {file_path}: {columns}")
+
+                    # DEBUG: Print first few rows to check data
+                    logger.info(f"First 5 rows of data:\n{df.head()}")
+
+                    # --- FIND DOB COLUMN (case-insensitive) ---
+                    dob_column = None
+                    for col in columns:
+                        if col.strip().lower() == "dob":
+                            dob_column = col
+                            break
+                    if not dob_column and len(columns) > 3:
+                        dob_column = columns[3]  # fallback to 4th column
+
+                    if dob_column:
+                        logger.info(f"Searching for DOB: {dob_input} in column: {dob_column}")
+
+                        # Log raw DOB column values before parsing
+                        logger.info(f"Raw DOB column sample values: {df[dob_column].head(10).tolist()}")
+
+                        # --- PARSE DATES ---
+                        # Strip whitespace from DOB strings before parsing
+                        def strip_whitespace(val):
+                            if isinstance(val, str):
+                                return val.strip()
+                            return val
+                        df[dob_column] = df[dob_column].apply(strip_whitespace)
+
+                        # Apply robust parsing to each cell in the DOB column
+                        df[dob_column] = df[dob_column].apply(parse_excel_dob)
+                        
+                        # Parse input DOB to datetime (handle both string and date object inputs)
+                        dob_dt = None
+                        if isinstance(dob_input, str):
+                            # Form field returned string (from TextInput)
+                            dob_dt = pd.to_datetime(dob_input, format='%d-%m-%Y', errors='coerce')
+                        elif hasattr(dob_input, 'strftime'):
+                            # Handle datetime.date or datetime.datetime objects (if form returns date object)
+                            dob_dt = pd.to_datetime(dob_input)
+                        
+                        if pd.isnull(dob_dt) or dob_dt is None:
+                            logger.error(f"Input DOB '{dob_input}' (type: {type(dob_input).__name__}) could not be parsed as date.")
+                            continue
+                        dob_str = dob_dt.strftime('%d-%m-%Y')
+
+                        # Format Excel DOB column for string comparison
+                        df['dob_str'] = df[dob_column].dt.strftime('%d-%m-%Y')
+
+                    # --- MATCHING ---
+                    mask = df['dob_str'] == dob_str
+                    matched_rows = df.loc[mask]
+                    logger.info(f"✓ Parsed DOB input: '{dob_str}' from type '{type(dob_input).__name__}'")
+                    logger.info(f"✓ DOB column '{dob_column}' sample values: {df['dob_str'].head(5).tolist()}")
+                    logger.info(f"✓ Unique DOB values in column: {df['dob_str'].nunique()}")
+                    logger.info(f"✓ Matching records found: {len(matched_rows)} out of {len(df)} total records")
+                    if len(matched_rows) == 0:
+                        logger.warning(f"⚠ No records matched DOB '{dob_str}' in file {os.path.basename(file_path)}")
+
+                    # --- BUILD RESULTS ---
+                    if not matched_rows.empty:
+                        # Vectorized processing for photo columns
+                        photo_cols = [col for col in matched_rows.columns if col.strip().lower() == 'photo']
+                        for photo_col in photo_cols:
+                            photo_indices = matched_rows.index + 2  # Excel rows start at 2
+                            col_idx = matched_rows.columns.get_loc(photo_col) + 1
+
+                            # Get sheet name from the workbook to match models.py key format
+                            wb_temp = openpyxl.load_workbook(file_path, data_only=True)
+                            sheet_name = wb_temp.worksheets[0].title  # first sheet
+                            wb_temp.close()
+
+                            for idx, excel_row in enumerate(photo_indices):
+                                lookup_key = (sheet_name, excel_row, col_idx)  # ← now 3-tuple matches models.py
+                                img_url = image_map.get(lookup_key)
+                                if img_url:
+                                    matched_rows.at[matched_rows.index[idx], photo_col] = img_url
+                                    logger.info(f"✓ Image found for key {lookup_key}: {img_url}")
+                                else:
+                                    logger.warning(f"✗ No image for key: {lookup_key}")
+                                    logger.warning(f"  Available keys in image_map: {list(image_map.keys())[:5]}")
+
+                        # Mask numbers in parent names vectorized
+                        def mask_number_in_str(s):
+                            import logging
+                            if not isinstance(s, str):
+                                return s
+                            # Updated regex to match phone numbers with optional +, spaces, digits, and possible trailing characters
+                            def mask_phone_number(num_str):
+                                # Remove spaces
+                                num_no_space = num_str.replace(' ', '')
+                                # Mask last 5 digits
+                                if len(num_no_space) > 5:
+                                    masked = num_no_space[:-5] + '*****'
+                                else:
+                                    masked = '*' * len(num_no_space)
+                                return masked
+
+                            # More robust regex to allow optional spaces and possible trailing non-digit characters
+                            pattern_mother = re.compile(r'(Mother Name :.*?, &\s*)([\+\d\s]+)')
+                            pattern_father = re.compile(r'(Father Name :.*?, &\s*)([\+\d\s]+)')
+
+                            # Log before masking
+                            logging.info(f"Original string before masking: {s}")
+
+                            s_new = pattern_mother.sub(lambda m: m.group(1) + mask_phone_number(m.group(2)), s)
+                            s_new = pattern_father.sub(lambda m: m.group(1) + mask_phone_number(m.group(2)), s_new)
+
+                            # General regex to mask any phone number pattern (7 or more digits) anywhere in the string
+                            def general_mask_phone(match):
+                                num_str = match.group()
+                                return mask_phone_number(num_str)
+
+                            s_new = re.sub(r'\b\d{7,}\b', general_mask_phone, s_new)
+
+                            # Log after masking
+                            logging.info(f"String after masking: {s_new}")
+
+                            return s_new
+
+                        for col in matched_rows.columns:
+                            matched_rows[col] = matched_rows[col].apply(mask_number_in_str)
+
+                        # Convert matched rows to dicts for results
+                        for idx, row in matched_rows.iterrows():
+                            row_data = row.drop(labels=[dob_column, 'dob_str'], errors='ignore').to_dict()
+                            results.append({
+                                'dob': dob_str,
+                                'file_name': os.path.basename(file_path),
+                                'row_data': row_data,
+                            })
+                    else:
+                        logger.info("No matched rows found after filtering.")
+                except Exception as e:
+                    logger.error(f"Error reading Excel file {file_path}: {e}")
+
+        else:
+            logger.error(f"Form invalid with errors: {form.errors}")
+            dob_input = None
+        if not results:
+            results.append({'message': 'No results found for the given DOB.'})
+    else:
+        form = SerialSearchForm()
+        # Clear results on page refresh (GET request) to avoid showing old search results
+        if request.method == 'GET':
+            results = []
+    return render(request, 'biodata/serial_search.html', {'form': form, 'results': results, 'columns_info': columns_info})

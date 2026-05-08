@@ -137,3 +137,84 @@ class GalleryImage(models.Model):
     def __str__(self):
         return self.title if self.title else f"Image {self.id}"
 
+import os
+import uuid
+import hashlib
+import pickle
+import pandas as pd
+import openpyxl
+from django.conf import settings
+from django.db import models
+
+class ExcelFile(models.Model):
+    file = models.FileField(upload_to='excel_files/')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.file.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)  # Save the file first
+
+        # Preprocess and cache the Excel file data and images
+        try:
+            file_path = self.file.path
+            cache_dir = os.path.join(settings.MEDIA_ROOT, 'excel_cache')
+            if not os.path.exists(cache_dir):
+                os.makedirs(cache_dir)
+
+            # Generate cache file paths based on file hash (must match views.py calculation)
+            # Use file_path + mtime for consistency with serial_search cache lookup
+            try:
+                mtime = str(os.path.getmtime(file_path))
+            except Exception:
+                mtime = '0'
+            cache_key = file_path + '_' + mtime
+            file_hash = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+            df_cache_path = os.path.join(cache_dir, f"{file_hash}_df.pkl")
+            img_cache_path = os.path.join(cache_dir, f"{file_hash}_img.pkl")
+
+            # Load workbook and extract images from all sheets
+            wb = openpyxl.load_workbook(file_path, data_only=True)
+            image_map = {}
+            import logging
+            logger = logging.getLogger(__name__)
+            for sheet in wb.worksheets:
+                sheet_name = sheet.title
+                images = getattr(sheet, '_images', [])
+                logger.info(f"Processing sheet '{sheet_name}' with {len(images)} images.")
+                for image in images:
+                    try:
+                        anchor = image.anchor._from
+                        img_uuid = str(uuid.uuid4())
+                        img_ext = os.path.splitext(getattr(image, 'path', '.png'))[1]
+                        img_name = f"excel_images/{img_uuid}{img_ext}"
+                        img_path = os.path.join(settings.MEDIA_ROOT, img_name)
+                        if not os.path.exists(os.path.dirname(img_path)):
+                            os.makedirs(os.path.dirname(img_path))
+                        with open(img_path, 'wb') as f:
+                            f.write(image._data())
+                        # Use (sheet_name, row, col) as key for uniqueness across sheets
+                        image_map[(sheet_name, anchor.row + 1, anchor.col + 1)] = settings.MEDIA_URL + img_name
+                        logger.info(f"Extracted image at ({sheet_name}, row {anchor.row + 1}, col {anchor.col + 1}): {img_name}")
+                    except Exception as img_ex:
+                        logger.warning(f"Failed to extract image in sheet '{sheet_name}': {img_ex}")
+
+            # Read Excel data into DataFrame
+            try:
+                df = pd.read_excel(file_path)  # Allow date parsing
+            except Exception:
+                df = pd.read_excel(file_path, engine='openpyxl')
+
+            # Save DataFrame and image_map to cache files
+            with open(df_cache_path, 'wb') as f:
+                pickle.dump(df, f)
+            with open(img_cache_path, 'wb') as f:
+                pickle.dump(image_map, f)
+
+        except Exception as e:
+            # Log error but do not prevent saving
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Error preprocessing Excel file {self.file.name}: {e}")
+

@@ -24,16 +24,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-please-replace-this-with-your-own-secret-key'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+DEBUG = True
 
 # Add your PythonAnywhere domain or IP address here
-ALLOWED_HOSTS = ['Shivani19.pythonanywhere.com', '127.0.0.1', 'www.yourdomain.com','localhost', 'bhudevnetwork.pythonanywhere.com']
+
 
 
 # Remove CSRF_TRUSTED_ORIGINS if not using ngrok or multiple domains
-# CSRF_TRUSTED_ORIGINS = [
-#  'https://cb65-2405-201-2012-4046-f98d-de04-55f0-17e0.ngrok-free.app'
-# ]
+CSRF_TRUSTED_ORIGINS = [
+ 'https://4a4e59880dcb.ngrok-free.app '
+]
 
 # Application definition
 
@@ -172,7 +172,8 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'  # Directory where collectstatic will col
 
 # Media files (Uploaded files like photographs)
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
 
 
 # Default primary key field type
@@ -198,10 +199,10 @@ DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 
 # Public base URL for media files - set to your current ngrok URL
 # Removed ngrok URL as it is no longer needed
-# PUBLIC_BASE_URL = 'https://cb65-2405-201-2012-4046-f98d-de04-55f0-17e0.ngrok-free.app'
+PUBLIC_BASE_URL = 'https://4a4e59880dcb.ngrok-free.app '
 
 # ALLOWED_HOSTS setup for current domain
-ALLOWED_HOSTS = ['Shivani19.pythonanywhere.com','127.0.0.1' ,'localhost', 'bhudevnetwork.pythonanywhere.com']
+ALLOWED_HOSTS = ['Shivani19.pythonanywhere.com','127.0.0.1' ,'localhost', 'bhudevnetwork.pythonanywhere.com','4a4e59880dcb.ngrok-free.app']
 
 #import cloudinary
 
